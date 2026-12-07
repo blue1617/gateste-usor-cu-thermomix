@@ -1,0 +1,68 @@
+---
+import AppLayout from '@layouts/app.astro';
+---
+
+<AppLayout title="Comandă">
+  <p><a href="/app" class="text-sm underline">← Toate vânzările</a></p>
+  <article id="order" class="mt-4" aria-live="polite">
+    <p>Se încarcă…</p>
+  </article>
+</AppLayout>
+
+<script>
+  import { supabase, el, formatDate, formatMoney, STATUS_LABEL } from '@utils/supabase';
+
+  async function start() {
+    const root = document.getElementById('order')!;
+    const { data: session } = await supabase.auth.getSession();
+    if (!session.session) {
+      window.location.href = '/app';
+      return;
+    }
+    const nr = new URLSearchParams(window.location.search).get('nr') ?? '';
+    const { data: order } = await supabase.from('orders').select('*, consultants(display_name), order_items(position, name, sku, quantity, price), order_events(kind, occurred_at)').eq('order_number', nr).maybeSingle();
+    if (!order) {
+      root.replaceChildren(el('p', { text: 'Comanda nu există sau nu ai acces la ea.' }));
+      return;
+    }
+
+    const facts: [string, string][] = [
+      ['Status', STATUS_LABEL[order.status] ?? order.status],
+      ['Consultant', order.consultants?.display_name ?? '–'],
+      ['Comandată', formatDate(order.ordered_at)],
+      ['Expediată', formatDate(order.shipped_at)],
+      ['Livrată', formatDate(order.delivered_at)],
+      ['Total', formatMoney(order.total)],
+      ['Client', order.customer_name ?? '–'],
+      ['Email client', order.customer_email ?? '–'],
+      ['Telefon client', order.customer_phone ?? '–'],
+      ['Adresa de livrare', order.delivery_address ?? '–'],
+    ];
+    const items = [...(order.order_items ?? [])].sort((a, b) => a.position - b.position);
+
+    const { data: tickets } = await supabase.from('tickets').select('ticket_number, subject, received_at').contains('order_numbers', [nr]).order('received_at', { ascending: false });
+
+    root.replaceChildren(
+      el('h1', { className: 'mb-4 text-2xl font-semibold', text: `Comanda ${order.order_number}` }),
+      el(
+        'dl',
+        { className: 'grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm' },
+        facts.flatMap(([k, v]) => [el('dt', { className: 'font-semibold', text: k }), el('dd', { text: v })]),
+      ),
+      el('h2', { className: 'mt-6 mb-2 text-xl font-semibold', text: 'Produse' }),
+      el('ul', { className: 'flex flex-col gap-1 text-sm' }, items.length ? items.map((i) => el('li', { text: `${i.quantity} × ${i.name} (SKU ${i.sku})${i.price === null ? '' : ` · ${formatMoney(i.price)}`}` })) : [el('li', { text: '–' })]),
+      ...(tickets?.length
+        ? [
+            el('h2', { className: 'mt-6 mb-2 text-xl font-semibold', text: 'Solicitări Customer Care' }),
+            el(
+              'ul',
+              { className: 'flex flex-col gap-1 text-sm' },
+              tickets.map((t) => el('li', { text: `${formatDate(t.received_at)} · #${t.ticket_number ?? '?'} · ${t.subject}` })),
+            ),
+          ]
+        : []),
+    );
+  }
+
+  void start();
+</script>

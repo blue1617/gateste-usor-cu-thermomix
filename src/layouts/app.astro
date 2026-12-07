@@ -1,0 +1,43 @@
+---
+// Minimal layout for the signed-in sales app under /app. Not indexed by search engines.
+import '@fontsource/geist/400.css';
+import '@fontsource/geist/600.css';
+import '@styles/global.css';
+
+interface Props {
+  title: string;
+}
+const { title } = Astro.props;
+---
+
+<!doctype html>
+<html lang="ro">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>{title} | Vânzări</title>
+  </head>
+  <body>
+    <main class="min-h-dvh">
+      <header class="border-b border-gray-200 dark:border-gray-700">
+        <nav class="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3" aria-label="Aplicație vânzări">
+          <a href="/app" class="font-semibold">Vânzări</a>
+          <button id="sign-out" type="button" class="hidden text-sm underline">Ieșire</button>
+        </nav>
+      </header>
+      <div class="mx-auto max-w-5xl px-4 py-6">
+        <slot />
+      </div>
+    </main>
+    <script>
+      import { supabase } from '@utils/supabase';
+      const button = document.getElementById('sign-out');
+      void supabase.auth.getSession().then(({ data }) => button?.classList.toggle('hidden', !data.session));
+      button?.addEventListener('click', async () => {
+        await supabase.auth.signOut();
+        window.location.href = '/app';
+      });
+    </script>
+  </body>
+</html>

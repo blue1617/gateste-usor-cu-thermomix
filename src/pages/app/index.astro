@@ -1,0 +1,164 @@
+---
+import AppLayout from '@layouts/app.astro';
+---
+
+<AppLayout title="Vânzările mele">
+  <section id="login" class="hidden max-w-sm" aria-labelledby="login-title">
+    <h1 id="login-title" class="mb-4 text-2xl font-semibold">Autentificare</h1>
+    <form id="email-form" class="flex flex-col gap-3">
+      <label for="email">Adresa de email folosită la Vorwerk</label>
+      <input id="email" name="email" type="email" required autocomplete="email" class="rounded border px-3 py-2" />
+      <button type="submit" class="bg-primary rounded px-3 py-2 font-semibold text-white">Trimite codul</button>
+    </form>
+    <form id="code-form" class="hidden flex-col gap-3">
+      <label for="code">Codul primit pe email</label>
+      <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" required class="rounded border px-3 py-2 tracking-widest" />
+      <button type="submit" class="bg-primary rounded px-3 py-2 font-semibold text-white">Intră în cont</button>
+    </form>
+    <p id="login-message" class="mt-3 text-sm" role="status" aria-live="polite"></p>
+  </section>
+
+  <section id="dashboard" class="hidden" aria-labelledby="sales-title">
+    <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <h1 id="sales-title" class="text-2xl font-semibold">Vânzări</h1>
+      <label class="text-sm">
+        Status
+        <select id="status-filter" class="ml-2 rounded border px-2 py-1">
+          <option value="">Toate</option>
+          <option value="ordered">Comandate</option>
+          <option value="shipped">Expediate</option>
+          <option value="delivered">Livrate</option>
+        </select>
+      </label>
+    </div>
+    <p id="summary" class="mb-3 text-sm"></p>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead>
+          <tr class="border-b">
+            <th scope="col" class="py-2 pr-3">Comandă</th>
+            <th scope="col" class="py-2 pr-3">Data</th>
+            <th scope="col" class="manager-only hidden py-2 pr-3">Consultant</th>
+            <th scope="col" class="py-2 pr-3">Client</th>
+            <th scope="col" class="py-2 pr-3 text-right">Total</th>
+            <th scope="col" class="py-2">Status</th>
+          </tr>
+        </thead>
+        <tbody id="orders"></tbody>
+      </table>
+    </div>
+
+    <h2 class="mt-8 mb-2 text-xl font-semibold">Notificări</h2>
+    <ul id="notices" class="flex flex-col gap-2 text-sm"></ul>
+
+    <div class="manager-only hidden">
+      <h2 class="mt-8 mb-2 text-xl font-semibold">Solicitări Customer Care</h2>
+      <ul id="tickets" class="flex flex-col gap-2 text-sm"></ul>
+    </div>
+  </section>
+</AppLayout>
+
+<script>
+  import { supabase, el, formatDate, formatMoney, STATUS_LABEL } from '@utils/supabase';
+
+  const $ = (id: string) => document.getElementById(id)!;
+  const message = $('login-message');
+  let email = '';
+
+  $('email-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    email = ($('email') as HTMLInputElement).value.trim().toLowerCase();
+    message.textContent = 'Se trimite codul…';
+    const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+    if (error) {
+      message.textContent = `Nu am putut trimite codul: ${error.message}`;
+      return;
+    }
+    $('email-form').classList.add('hidden');
+    $('code-form').classList.replace('hidden', 'flex');
+    message.textContent = `Am trimis un cod la ${email}.`;
+    ($('code') as HTMLInputElement).focus();
+  });
+
+  $('code-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const token = ($('code') as HTMLInputElement).value.trim();
+    const { error } = await supabase.auth.verifyOtp({ email, token, type: 'email' });
+    if (error) {
+      message.textContent = 'Cod greșit sau expirat. Încearcă din nou.';
+      return;
+    }
+    window.location.reload();
+  });
+
+  type Order = {
+    order_number: string;
+    ordered_at: string | null;
+    shipped_at: string | null;
+    customer_name: string | null;
+    total: number | null;
+    status: string;
+    consultants: { display_name: string } | null;
+  };
+
+  async function loadOrders(isManager: boolean) {
+    const status = ($('status-filter') as HTMLSelectElement).value;
+    let query = supabase.from('orders').select('order_number, ordered_at, shipped_at, customer_name, total, status, consultants(display_name)').order('ordered_at', { ascending: false, nullsFirst: false }).limit(500);
+    if (status) query = query.eq('status', status);
+    const { data, error } = await query;
+    const body = $('orders');
+    body.replaceChildren();
+    if (error) {
+      $('summary').textContent = `Eroare la încărcare: ${error.message}`;
+      return;
+    }
+    const orders = (data ?? []) as unknown as Order[];
+    const sum = orders.reduce((acc, o) => acc + Number(o.total ?? 0), 0);
+    $('summary').textContent = `${orders.length} comenzi · ${formatMoney(sum)}`;
+    for (const o of orders) {
+      const cells = [el('td', { className: 'py-2 pr-3' }, [el('a', { href: `/app/comanda?nr=${encodeURIComponent(o.order_number)}`, text: o.order_number, className: 'underline' })]), el('td', { className: 'py-2 pr-3', text: formatDate(o.ordered_at ?? o.shipped_at) })];
+      if (isManager) cells.push(el('td', { className: 'py-2 pr-3', text: o.consultants?.display_name ?? '–' }));
+      cells.push(el('td', { className: 'py-2 pr-3', text: o.customer_name ?? '–' }), el('td', { className: 'py-2 pr-3 text-right', text: formatMoney(o.total) }), el('td', { className: 'py-2', text: STATUS_LABEL[o.status] ?? o.status }));
+      body.append(el('tr', { className: 'border-b' }, cells));
+    }
+    if (!orders.length) body.append(el('tr', {}, [el('td', { className: 'py-3', text: 'Nicio comandă încă.' })]));
+  }
+
+  async function loadNotices() {
+    const { data } = await supabase.from('notices').select('subject, received_at').order('received_at', { ascending: false }).limit(50);
+    const list = $('notices');
+    list.replaceChildren(...(data ?? []).map((n) => el('li', { text: `${formatDate(n.received_at)} · ${n.subject}` })));
+    if (!data?.length) list.append(el('li', { text: 'Nicio notificare.' }));
+  }
+
+  async function loadTickets() {
+    const { data } = await supabase.from('tickets').select('ticket_number, subject, order_numbers, received_at').order('received_at', { ascending: false }).limit(100);
+    const list = $('tickets');
+    list.replaceChildren(
+      ...(data ?? []).map((t) => {
+        const children: (Node | string)[] = [`${formatDate(t.received_at)} · #${t.ticket_number ?? '?'} · ${t.subject}`];
+        for (const nr of t.order_numbers ?? []) {
+          children.push(' · ', el('a', { href: `/app/comanda?nr=${encodeURIComponent(nr)}`, text: nr, className: 'underline' }));
+        }
+        return el('li', {}, children);
+      }),
+    );
+    if (!data?.length) list.append(el('li', { text: 'Nicio solicitare.' }));
+  }
+
+  async function start() {
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) {
+      $('login').classList.remove('hidden');
+      return;
+    }
+    $('dashboard').classList.remove('hidden');
+    const { data: role } = await supabase.from('staff_roles').select('role').maybeSingle();
+    const isManager = Boolean(role);
+    document.querySelectorAll('.manager-only').forEach((n) => n.classList.toggle('hidden', !isManager));
+    $('status-filter').addEventListener('change', () => void loadOrders(isManager));
+    await Promise.all([loadOrders(isManager), loadNotices(), isManager ? loadTickets() : Promise.resolve()]);
+  }
+
+  void start();
+</script>

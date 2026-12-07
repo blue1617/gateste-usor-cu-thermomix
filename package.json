@@ -21,7 +21,8 @@
     "fix": "npm run fix:eslint && npm run fix:prettier",
     "fix:eslint": "eslint --fix .",
     "fix:prettier": "prettier -w .",
-    "generate-types": "wrangler types"
+    "generate-types": "wrangler types",
+    "test": "node --test 'tests/**/*.test.ts'"
   },
   "repository": {
     "type": "git",
@@ -62,6 +63,7 @@
     "@astrojs/sitemap": "^3.7.3",
     "@astrojs/vercel": "^11.0.3",
     "@fontsource/geist": "^5.3.0",
+    "@supabase/supabase-js": "^2.120.0",
     "@tailwindcss/vite": "^4.3.3",
     "add-to-calendar-button": "^2.15.0",
     "astro": "^7.1.3",

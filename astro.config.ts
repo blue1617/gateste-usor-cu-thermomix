@@ -169,6 +169,7 @@ export default defineConfig({
     sitemap({
       i18n: sitemap_i18n,
       customPages: getOnDemandSitemapPages(),
+      filter: (page) => !/^\/app(?:\/|$)/.test(new URL(page).pathname), // signed-in sales app stays out of the sitemap
       customSitemaps: [themeConfig.site.replace(/\/+$/, '') + '/dynamic-events-sitemap.xml'],
     }),
     icon({
