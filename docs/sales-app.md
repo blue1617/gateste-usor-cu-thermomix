@@ -43,12 +43,13 @@ Every processed email is kept in `raw_emails`, so the parser can be improved and
 
 ## Consultant logins from Google contacts
 
-`syncTeamContacts` in the Gmail script reads the contacts labelled **Echipa** in the gatesteusorcuthermomix Google account
+`apps-script/team-sync/` is a second, small Apps Script project in Alina's personal Google account, where the **Echipa** contact label lives.
+Its `syncTeamContacts` reads the contacts with that label
 and sends their names and emails to the function. Each contact is matched to a consultant by name
 (ignoring word order, case and diacritics, so "Ioniță Florentina" matches "FLORENTINA IONITA"), or by an email that was guessed earlier.
 The matched consultant gets that email as their login, confirmed. A contact that matches no consultant yet is added, so their future sales map automatically.
 The run log lists who matched, who was added and which consultants still have no access.
-After `installTrigger` it runs every morning at 7.
+After its own `installTrigger` it runs every morning at 7. It needs the same `INGEST_URL` and `INGEST_SECRET` script properties as the Gmail script.
 
 ## After a parser fix
 

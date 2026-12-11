@@ -89,55 +89,10 @@ function reprocessStoredEmails() {
   console.log(response.getResponseCode() + ' ' + response.getContentText());
 }
 
-var TEAM_LABEL = 'Echipa';
-
-/**
- * Sends the names and emails of the Google contacts labelled "Echipa" to Supabase,
- * which gives each consultant access to their own sales. Also runs once a day after installTrigger.
- * Needs the People API advanced service (already listed in appsscript.json).
- */
-function syncTeamContacts() {
-  var groups = People.ContactGroups.list({ pageSize: 1000 }).contactGroups || [];
-  var group = groups.filter(function (g) {
-    return (g.formattedName || g.name) === TEAM_LABEL;
-  })[0];
-  if (!group) throw new Error('No contact label named "' + TEAM_LABEL + '"');
-
-  var resourceNames = People.ContactGroups.get(group.resourceName, { maxMembers: 2000 }).memberResourceNames || [];
-  var members = [];
-  for (var i = 0; i < resourceNames.length; i += 200) {
-    var batch = People.People.getBatchGet({
-      resourceNames: resourceNames.slice(i, i + 200),
-      personFields: 'names,emailAddresses',
-    });
-    (batch.responses || []).forEach(function (r) {
-      var person = r.person || {};
-      members.push({
-        name: person.names && person.names.length ? person.names[0].displayName : '',
-        emails: (person.emailAddresses || []).map(function (e) {
-          return e.value;
-        }),
-      });
-    });
-  }
-
-  var props = PropertiesService.getScriptProperties();
-  var response = UrlFetchApp.fetch(props.getProperty('INGEST_URL'), {
-    method: 'post',
-    contentType: 'application/json',
-    headers: { 'x-ingest-secret': props.getProperty('INGEST_SECRET') },
-    payload: JSON.stringify({ syncTeam: members }),
-    muteHttpExceptions: true,
-  });
-  console.log('Sent ' + members.length + ' contacts. ' + response.getResponseCode() + ' ' + response.getContentText());
-}
-
-/** Run once by hand: reads the inbox every 5 minutes and syncs the Echipa contacts every morning. */
+/** Run once by hand to start the 5-minute schedule. */
 function installTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    var name = t.getHandlerFunction();
-    if (name === 'processInbox' || name === 'syncTeamContacts') ScriptApp.deleteTrigger(t);
+    if (t.getHandlerFunction() === 'processInbox') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('processInbox').timeBased().everyMinutes(5).create();
-  ScriptApp.newTrigger('syncTeamContacts').timeBased().everyDays(1).atHour(7).create();
 }

@@ -10,7 +10,7 @@ import AppLayout from '@layouts/app.astro';
 </AppLayout>
 
 <script>
-  import { supabase, el, formatDate, formatMoney, STATUS_LABEL } from '@utils/supabase';
+  import { supabase, el, formatDate, formatMoney, personName, STATUS_LABEL } from '@utils/supabase';
 
   async function start() {
     const root = document.getElementById('order')!;
@@ -28,7 +28,7 @@ import AppLayout from '@layouts/app.astro';
 
     const facts: [string, string][] = [
       ['Status', STATUS_LABEL[order.status] ?? order.status],
-      ['Consultant', order.consultants?.display_name ?? '–'],
+      ['Consultant', personName(order.consultants?.display_name)],
       ['Comandată', formatDate(order.ordered_at)],
       ['Expediată', formatDate(order.shipped_at)],
       ['Livrată', formatDate(order.delivered_at)],

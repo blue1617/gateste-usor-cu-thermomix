@@ -30,6 +30,9 @@ const moneyFormat = new Intl.NumberFormat('ro-RO', { style: 'currency', currency
 export const formatDate = (iso: string | null) => (iso ? dateFormat.format(new Date(iso)) : '–');
 export const formatMoney = (n: number | null) => (n === null || n === undefined ? '–' : moneyFormat.format(Number(n)));
 
+/** "DIANA VOICAN" -> "Diana Voican", "boris-mihai" -> "Boris-Mihai". */
+export const personName = (name: string | null | undefined) => (name ? name.toLocaleLowerCase('ro-RO').replace(/(^|[\s-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toLocaleUpperCase('ro-RO')) : '–');
+
 export const STATUS_LABEL: Record<string, string> = {
   ordered: 'Comandată',
   shipped: 'Expediată',

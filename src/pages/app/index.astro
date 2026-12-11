@@ -38,9 +38,8 @@ import AppLayout from '@layouts/app.astro';
           <tr class="border-b">
             <th scope="col" class="py-2 pr-3">Comandă</th>
             <th scope="col" class="py-2 pr-3">Data</th>
-            <th scope="col" class="manager-only hidden py-2 pr-3">Consultant</th>
             <th scope="col" class="py-2 pr-3">Client</th>
-            <th scope="col" class="py-2 pr-3 text-right">Total</th>
+            <th scope="col" class="py-2 pr-3">Consultant</th>
             <th scope="col" class="py-2">Status</th>
           </tr>
         </thead>
@@ -59,7 +58,7 @@ import AppLayout from '@layouts/app.astro';
 </AppLayout>
 
 <script>
-  import { supabase, el, formatDate, formatMoney, STATUS_LABEL } from '@utils/supabase';
+  import { supabase, el, formatDate, formatMoney, personName, STATUS_LABEL } from '@utils/supabase';
 
   const $ = (id: string) => document.getElementById(id)!;
   const message = $('login-message');
@@ -117,8 +116,7 @@ import AppLayout from '@layouts/app.astro';
     $('summary').textContent = `${orders.length} comenzi · ${formatMoney(sum)}`;
     for (const o of orders) {
       const cells = [el('td', { className: 'py-2 pr-3' }, [el('a', { href: `/app/comanda?nr=${encodeURIComponent(o.order_number)}`, text: o.order_number, className: 'underline' })]), el('td', { className: 'py-2 pr-3', text: formatDate(o.ordered_at ?? o.shipped_at) })];
-      if (isManager) cells.push(el('td', { className: 'py-2 pr-3', text: o.consultants?.display_name ?? '–' }));
-      cells.push(el('td', { className: 'py-2 pr-3', text: o.customer_name ?? '–' }), el('td', { className: 'py-2 pr-3 text-right', text: formatMoney(o.total) }), el('td', { className: 'py-2', text: STATUS_LABEL[o.status] ?? o.status }));
+      cells.push(el('td', { className: 'py-2 pr-3', text: o.customer_name ?? '–' }), el('td', { className: 'py-2 pr-3', text: personName(o.consultants?.display_name) }), el('td', { className: 'py-2', text: STATUS_LABEL[o.status] ?? o.status }));
       body.append(el('tr', { className: 'border-b' }, cells));
     }
     if (!orders.length) body.append(el('tr', {}, [el('td', { className: 'py-3', text: 'Nicio comandă încă.' })]));
