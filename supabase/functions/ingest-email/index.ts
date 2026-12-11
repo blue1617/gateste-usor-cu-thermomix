@@ -3,6 +3,8 @@
 //
 // Request:  POST, header `x-ingest-secret: <INGEST_SECRET>`, JSON body = IncomingEmail
 // Response: { ok: true, kind } — the Apps Script moves the thread to "scanned" unless kind is "ignored".
+// Re-parse everything already stored (after a parser fix): same header, JSON body {"reprocessAll": true}.
+// Consultant logins from Google contacts: same header, JSON body {"syncTeam": [{ name, emails }]}.
 //
 // Secrets (supabase secrets set ...): INGEST_SECRET, EXCLUDED_RECIPIENTS (comma-separated addresses that are
 // never a consultant: the shared inbox and the managers). SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are built in.
@@ -30,21 +32,22 @@ function check<T>(result: { data: T; error: { message: string } | null }): T {
   return result.data;
 }
 
+/** Same person whatever the word order or diacritics: "Ioniță Florentina" == "FLORENTINA IONITA". */
+const looseKey = (name: string) => nameKey(name).split(' ').sort().join(' ');
+
 /** Makes sure the consultant exists; guesses their email when exactly one recipient is left. Returns the key. */
 async function ensureConsultant(name: string | null, email: IncomingEmail): Promise<string | null> {
   if (!name) return null;
+  const all = check(await db.from('consultants').select('name_key, display_name')) as {
+    name_key: string;
+    display_name: string;
+  }[];
+  const existing = all.find((c) => looseKey(c.display_name) === looseKey(name));
+  if (existing) return existing.name_key;
+
   const key = nameKey(name);
-  const existing = check(await db.from('consultants').select('email').eq('name_key', key).maybeSingle());
-  if (!existing) {
-    const candidates = [...new Set(addresses(`${email.to},${email.cc ?? ''}`))].filter((a) => !excluded.has(a));
-    check(
-      await db.from('consultants').insert({
-        name_key: key,
-        display_name: name,
-        email: candidates.length === 1 ? candidates[0] : null,
-      }),
-    );
-  }
+  const candidates = [...new Set(addresses(`${email.to},${email.cc ?? ''}`))].filter((a) => !excluded.has(a));
+  check(await db.from('consultants').upsert({ name_key: key, display_name: name, email: candidates.length === 1 ? candidates[0] : null }, { onConflict: 'name_key', ignoreDuplicates: true }));
   return key;
 }
 
@@ -77,7 +80,7 @@ async function saveOrder(parsed: OrderEmail, email: IncomingEmail, consultantKey
   );
 
   // Sale emails carry prices, so they win; otherwise only fill items when there are none yet.
-  const hasItems = check(await db.from('order_items').select('position').eq('order_number', parsed.orderNumber).limit(1)).length > 0;
+  const hasItems = (check(await db.from('order_items').select('position').eq('order_number', parsed.orderNumber).limit(1)) ?? []).length > 0;
   if (parsed.items.length && (parsed.kind === 'sale' || !hasItems)) {
     check(await db.from('order_items').delete().eq('order_number', parsed.orderNumber));
     check(await db.from('order_items').insert(parsed.items.map((item, position) => ({ order_number: parsed.orderNumber, position, ...item }))));
@@ -86,22 +89,12 @@ async function saveOrder(parsed: OrderEmail, email: IncomingEmail, consultantKey
   check(await db.from('order_events').upsert({ order_number: parsed.orderNumber, kind: eventKind, occurred_at: email.date, gmail_message_id: email.messageId }, { onConflict: 'gmail_message_id', ignoreDuplicates: true }));
 }
 
-Deno.serve(async (req) => {
-  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-  const secret = Deno.env.get('INGEST_SECRET');
-  if (!secret || req.headers.get('x-ingest-secret') !== secret) return new Response('Unauthorized', { status: 401 });
+type Result = { ok: boolean; kind: string; reason?: string; error?: string };
 
-  let email: IncomingEmail;
-  try {
-    email = await req.json();
-    if (!email.messageId || !email.from || !email.subject || !email.date) throw new Error('missing fields');
-  } catch (e) {
-    return Response.json({ ok: false, error: `bad request: ${(e as Error).message}` }, { status: 400 });
-  }
-
+async function processEmail(email: IncomingEmail): Promise<Result> {
   const parsed = parseVorwerkEmail(email);
   // Ignored emails (tests, other senders) are not stored at all.
-  if (parsed.kind === 'ignored') return Response.json({ ok: true, kind: 'ignored', reason: parsed.reason });
+  if (parsed.kind === 'ignored') return { ok: true, kind: 'ignored', reason: parsed.reason };
 
   try {
     check(
@@ -131,7 +124,7 @@ Deno.serve(async (req) => {
             received_at: email.date,
             gmail_message_id: email.messageId,
           },
-          { onConflict: 'gmail_message_id', ignoreDuplicates: true },
+          { onConflict: 'gmail_message_id' },
         ),
       );
     } else if (parsed.kind === 'assigned') {
@@ -146,17 +139,113 @@ Deno.serve(async (req) => {
             received_at: email.date,
             gmail_message_id: email.messageId,
           },
-          { onConflict: 'gmail_message_id', ignoreDuplicates: true },
+          { onConflict: 'gmail_message_id' },
         ),
       );
     } else {
       const consultantKey = await ensureConsultant(parsed.consultantName, email);
       await saveOrder(parsed, email, consultantKey);
     }
-    return Response.json({ ok: true, kind: parsed.kind });
+    return { ok: true, kind: parsed.kind };
   } catch (e) {
     const message = (e as Error).message;
     await db.from('raw_emails').update({ error: message }).eq('gmail_message_id', email.messageId);
-    return Response.json({ ok: false, kind: parsed.kind, error: message }, { status: 500 });
+    return { ok: false, kind: parsed.kind, error: message };
   }
+}
+
+/** Re-parses every stored email, oldest first. Used after a parser fix: POST {"reprocessAll": true}. */
+async function reprocessAll(): Promise<{ processed: number; failed: number; errors: string[] }> {
+  let processed = 0;
+  let failed = 0;
+  const errors: string[] = [];
+  const pageSize = 200;
+  for (let from = 0; ; from += pageSize) {
+    const rows = check(
+      await db
+        .from('raw_emails')
+        .select('gmail_message_id, gmail_thread_id, from_address, to_addresses, cc_addresses, subject, received_at, plain_body')
+        .order('received_at', { ascending: true })
+        .range(from, from + pageSize - 1),
+    ) as Record<string, string | null>[];
+    for (const row of rows) {
+      const result = await processEmail({
+        messageId: row.gmail_message_id ?? '',
+        threadId: row.gmail_thread_id ?? undefined,
+        from: row.from_address ?? '',
+        to: row.to_addresses ?? '',
+        cc: row.cc_addresses ?? undefined,
+        subject: row.subject ?? '',
+        date: row.received_at ?? '',
+        plainBody: row.plain_body ?? '',
+      });
+      if (result.ok) processed++;
+      else {
+        failed++;
+        errors.push(`${row.subject}: ${result.error}`);
+      }
+    }
+    if (rows.length < pageSize) break;
+  }
+  return { processed, failed, errors: errors.slice(0, 20) };
+}
+
+type TeamMember = { name: string; emails: string[] };
+
+/**
+ * Sets each consultant's login email from Alina's "Echipa" Google contacts and marks it confirmed,
+ * so the consultant can see their own sales. Contacts are the source of truth and overwrite guesses.
+ * Contacts that match no consultant yet are added, so their future sales map automatically.
+ */
+async function syncTeam(members: TeamMember[]) {
+  const consultants = check(await db.from('consultants').select('name_key, display_name, email')) as {
+    name_key: string;
+    display_name: string;
+    email: string | null;
+  }[];
+  const byLooseKey = new Map(consultants.map((c) => [looseKey(c.display_name), c]));
+  const matched: string[] = [];
+  const added: string[] = [];
+  const skipped: string[] = [];
+
+  for (const member of members) {
+    const email = member.emails.map((e) => e.trim().toLowerCase()).find((e) => e.includes('@'));
+    if (!member.name?.trim() || !email) {
+      skipped.push(member.name || '(no name)');
+      continue;
+    }
+    const existing = byLooseKey.get(looseKey(member.name)) ?? consultants.find((c) => c.email && member.emails.some((e) => e.trim().toLowerCase() === c.email));
+    if (existing) {
+      check(await db.from('consultants').update({ email, email_confirmed: true }).eq('name_key', existing.name_key));
+      matched.push(existing.display_name);
+    } else {
+      check(await db.from('consultants').upsert({ name_key: nameKey(member.name), display_name: member.name, email, email_confirmed: true }));
+      added.push(member.name);
+    }
+  }
+
+  const unconfirmed = check(await db.from('consultants').select('display_name').eq('email_confirmed', false).order('display_name')) as { display_name: string }[];
+  return { matched, added, skipped, stillWithoutAccess: unconfirmed.map((c) => c.display_name) };
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+  const secret = Deno.env.get('INGEST_SECRET');
+  if (!secret || req.headers.get('x-ingest-secret') !== secret) return new Response('Unauthorized', { status: 401 });
+
+  let body: IncomingEmail & { reprocessAll?: boolean; syncTeam?: TeamMember[] };
+  try {
+    body = await req.json();
+  } catch (e) {
+    return Response.json({ ok: false, error: `bad request: ${(e as Error).message}` }, { status: 400 });
+  }
+
+  if (body.reprocessAll === true) return Response.json({ ok: true, ...(await reprocessAll()) });
+  if (Array.isArray(body.syncTeam)) return Response.json({ ok: true, ...(await syncTeam(body.syncTeam)) });
+
+  if (!body.messageId || !body.from || !body.subject || !body.date) {
+    return Response.json({ ok: false, error: 'bad request: missing fields' }, { status: 400 });
+  }
+  const result = await processEmail(body);
+  return Response.json(result, { status: result.ok ? 200 : 500 });
 });
