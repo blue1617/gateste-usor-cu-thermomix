@@ -201,3 +201,52 @@ test('parseAmount', () => {
 test('nameKey', () => {
   assert.equal(nameKey('  FLORENTINA   Ioniță '), 'florentina ionita');
 });
+
+test('sale email whose products have no SKU codes', () => {
+  const body = `Vorwerk România
+
+Bună ziua MARIA EXEMPLU,
+
+Clientul tău tocmai a plasat o comandă. Mai jos găsești detaliile comenzii.
+
+Client
+
+Nume: Ana Test
+Email: ana@example.com
+Telefon: 0700000000
+
+Comandă
+Comandă: VWKRO190053
+Data: 04 Dec 2026 17:37
+Total: 2587.79 RON
+Produse cumpărate
+
+Produs Cant. Preț
+Thermomix® TM7 1 8702.47 RON
+Thermomix® TM7 TV — Timbru verde 1 10.89 RON
+Bol de mixare pentru Thermomix® TM7 1 1711.65 RON
+Extra garanție 1 an 1 267.45 RON
+
+Cu stimă,
+
+Vorwerk România`;
+  const r = parseVorwerkEmail(email('Clientul tău a plasat comanda VWKRO190053 – Vorwerk România', body));
+  assert.equal(r.kind, 'sale');
+  if (r.kind !== 'sale') return;
+  assert.equal(r.total, 2587.79);
+  assert.deepEqual(
+    r.items.map((i) => [i.name, i.sku, i.quantity, i.price]),
+    [
+      ['Thermomix® TM7', '', 1, 8702.47],
+      ['Thermomix® TM7 TV — Timbru verde', '', 1, 10.89],
+      ['Bol de mixare pentru Thermomix® TM7', '', 1, 1711.65],
+      ['Extra garanție 1 an', '', 1, 267.45],
+    ],
+  );
+});
+
+test('customer care reply starting with RE: keeps the ticket number from the subject', () => {
+  const r = parseVorwerkEmail(email('RE: [External] TM7- CLIENT EXEMPLU (8876078)', 'Buna ziua,\nVa multumim.\n(123456)', CARE));
+  assert.equal(r.kind, 'ticket');
+  if (r.kind === 'ticket') assert.equal(r.ticketNumber, '8876078');
+});

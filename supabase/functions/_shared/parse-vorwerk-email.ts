@@ -148,6 +148,16 @@ export function parseItems(text: string): LineItem[] {
       price: match[3] ? parseAmount(match[3]) : null,
     });
   }
+  if (items.length) return items;
+
+  // Some emails list products without SKU codes: "Thermomix® TM7 1 8702.47 RON ...".
+  for (const chunk of oneLine(block).replace(ITEMS_HEADER, '').split(' RON')) {
+    const words = chunk.trim().split(' ');
+    const price = words.pop() ?? '';
+    const quantity = words.pop() ?? '';
+    if (!words.length || !/^\d{1,3}$/.test(quantity) || !/^[\d.,]+$/.test(price)) continue;
+    items.push({ name: words.join(' '), sku: '', quantity: Number(quantity), price: parseAmount(price) });
+  }
   return items;
 }
 
@@ -188,10 +198,10 @@ export function parseVorwerkEmail(email: IncomingEmail): ParsedEmail {
   if (isTestEmail(email)) return { kind: 'ignored', reason: 'test email' };
 
   if (CUSTOMER_CARE_SENDER.test(email.from) || /^Vorwerk Romania - (?:Solicitarea|Re:)/i.test(subject)) {
-    const ticket = /Solicitarea\s*#\s*(\d+)|\((\d{5,})\)\s*$|Ticket-ID:\s*(\d+)/i.exec(`${subject}\n${text}`);
+    const ticket = /Solicitarea\s*#\s*(\d+)/i.exec(subject) ?? /\((\d{5,})\)\s*$/.exec(subject) ?? /Ticket-ID:\s*(\d+)/i.exec(text);
     return {
       kind: 'ticket',
-      ticketNumber: ticket ? (ticket[1] ?? ticket[2] ?? ticket[3] ?? null) : null,
+      ticketNumber: ticket?.[1] ?? null,
       orderNumbers: [...new Set(`${subject}\n${text}`.match(ORDER_NUMBER) ?? [])],
       summary: subject,
     };

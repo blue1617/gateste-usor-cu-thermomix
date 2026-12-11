@@ -41,6 +41,21 @@ Every processed email is kept in `raw_emails`, so the parser can be improved and
   but a consultant only sees data once a manager sets `email_confirmed = true` on their row.
   This avoids showing a customer's details to the wrong person if a guess is wrong.
 
+## Consultant logins from Google contacts
+
+`syncTeamContacts` in the Gmail script reads the contacts labelled **Echipa** in the gatesteusorcuthermomix Google account
+and sends their names and emails to the function. Each contact is matched to a consultant by name
+(ignoring word order, case and diacritics, so "Ioniță Florentina" matches "FLORENTINA IONITA"), or by an email that was guessed earlier.
+The matched consultant gets that email as their login, confirmed. A contact that matches no consultant yet is added, so their future sales map automatically.
+The run log lists who matched, who was added and which consultants still have no access.
+After `installTrigger` it runs every morning at 7.
+
+## After a parser fix
+
+Redeploy the function, then run `reprocessStoredEmails` in the Gmail script. It re-reads every email stored in `raw_emails`, oldest first, and updates orders, items, tickets and notices.
+
+The dashboard editor needs one file: `node scripts/buildSingleFileFunction.js > ingest-email-single-file.ts`, then paste it into Edge Functions > ingest-email > Code and deploy.
+
 ## One-time setup
 
 1. **Supabase project** (free plan is enough to start), region EU (Frankfurt).
